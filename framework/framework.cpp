@@ -385,22 +385,24 @@ void Framework::run(sp<Stage> initialStage)
 		}
 		stageCommands.clear();
 
-		auto surface = p->scaleSurface ? p->scaleSurface : p->defaultSurface;
-		RendererSurfaceBinding b(*this->renderer, surface);
 		{
+			auto surface = p->scaleSurface ? p->scaleSurface : p->defaultSurface;
+			RendererSurfaceBinding b(*this->renderer, surface);
 			this->renderer->clear();
+			if (!p->ProgramStages.isEmpty())
+			{
+				p->ProgramStages.current()->render();
+				if (p->toolTipImage)
+				{
+					renderer->draw(p->toolTipImage, p->toolTipPosition);
+				}
+				this->cursor->render();
+			}
 		}
 		if (!p->ProgramStages.isEmpty())
 		{
-			p->ProgramStages.current()->render();
-			if (p->toolTipImage)
-			{
-				renderer->draw(p->toolTipImage, p->toolTipPosition);
-			}
-			this->cursor->render();
 			if (p->scaleSurface)
 			{
-				RendererSurfaceBinding scaleBind(*this->renderer, p->defaultSurface);
 				this->renderer->clear();
 				this->renderer->drawScaled(p->scaleSurface, {0, 0}, p->windowSize);
 			}
