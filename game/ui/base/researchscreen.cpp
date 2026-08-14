@@ -375,6 +375,15 @@ void ResearchScreen::setCurrentLabInfo()
 	for (auto &agent : state->agents)
 	{
 		bool assigned_to_current_lab = false;
+		if (agent.second->lab_assigned == this->viewFacility->lab)
+		{
+			assigned_agent_count++;
+			if (assigned_agent_count > this->viewFacility->type->capacityAmount)
+			{
+				LogError("Selected lab has {0} assigned agents, but has a capacity of {1}",
+				         assigned_agent_count, this->viewFacility->type->capacityAmount);
+			}
+		}
 		if (agent.second->homeBuilding->base != this->state->current_base)
 			continue;
 
@@ -388,12 +397,6 @@ void ResearchScreen::setCurrentLabInfo()
 		{
 			if (agent.second->lab_assigned == this->viewFacility->lab)
 			{
-				assigned_agent_count++;
-				if (assigned_agent_count > this->viewFacility->type->capacityAmount)
-				{
-					LogError("Selected lab has {0} assigned agents, but has a capacity of {1}",
-					         assigned_agent_count, this->viewFacility->type->capacityAmount);
-				}
 				assigned_to_current_lab = true;
 			}
 			else

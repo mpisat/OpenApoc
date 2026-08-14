@@ -121,11 +121,13 @@ void Base::die(GameState &state, bool collapse)
 			}
 		}
 	}
-	for (auto a : building->currentAgents)
+	const auto currentAgents = building->currentAgents;
+	for (auto a : currentAgents)
 	{
 		a->die(state, true);
 	}
-	for (auto v : building->currentVehicles)
+	const auto currentVehicles = building->currentVehicles;
+	for (auto v : currentVehicles)
 	{
 		v->die(state, true);
 	}
@@ -440,8 +442,8 @@ void Base::destroyFacility(GameState &state, Vec2<int> pos)
 				facility->lab->current_project->current_lab = "";
 				facility->lab->current_project = "";
 			}
-			facility->lab = "";
 			state.research.labs.erase(facility->lab.id);
+			facility->lab = "";
 		}
 
 		if (facility->type->buildTime > 0)

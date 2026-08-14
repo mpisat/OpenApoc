@@ -1029,8 +1029,7 @@ void Battle::groupMove(GameState &state, std::list<StateRef<BattleUnit>> &select
 		}
 		if (missionAdded)
 		{
-			log += format("\nUnit could not path to target, trying next one.");
-			// Unit cannot path to target but maybe he can path to something near it, leave him in
+			log += format("\nUnit accepted the mission, trying the next candidate.");
 			itUnit++;
 		}
 		else
@@ -1053,7 +1052,7 @@ void Battle::groupMove(GameState &state, std::list<StateRef<BattleUnit>> &select
 	localUnits.remove(leadUnit);
 	// Determine our direction and rotation
 	auto fromIt = leadMission->currentPlannedPath.rbegin();
-	int fromLimit = std::min(3, (int)leadMission->currentPlannedPath.size());
+	int fromLimit = std::min(3, (int)leadMission->currentPlannedPath.size() - 1);
 	for (int i = 0; i < fromLimit; i++)
 	{
 		fromIt++;
@@ -1128,7 +1127,7 @@ void Battle::groupMove(GameState &state, std::list<StateRef<BattleUnit>> &select
 		}
 	}
 	log += format("\nSuccessfully pathed everybody to target");
-	LogWarning("{0}", log);
+	LogDebug("{0}", log);
 }
 
 std::list<Vec3<int>> City::findShortestPath(Vec3<int> origin, Vec3<int> destination,

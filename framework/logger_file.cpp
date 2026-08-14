@@ -3,7 +3,9 @@
 #include "framework/options.h"
 #include "library/backtrace.h"
 
+#include <ctime>
 #include <fstream>
+#include <iomanip>
 
 namespace OpenApoc
 {
@@ -23,6 +25,13 @@ void FileLogFunction(LogLevel level, UString prefix, const UString &text)
 	auto flush = false;
 	if (level <= fileLogLevel)
 	{
+		const auto now = std::time(nullptr);
+		std::tm localTime{};
+#ifdef _WIN32
+		localtime_s(&localTime, &now);
+#else
+		localtime_r(&now, &localTime);
+#endif
 		UString levelPrefix;
 		switch (level)
 		{
@@ -45,7 +54,8 @@ void FileLogFunction(LogLevel level, UString prefix, const UString &text)
 				break;
 		}
 		const auto message = OpenApoc::format("{0} {1}: {2}", levelPrefix, prefix, text);
-		logFile << message << std::endl;
+		logFile << '[' << std::put_time(&localTime, "%Y-%m-%d %H:%M:%S") << "] " << message
+		        << std::endl;
 	}
 
 	if (level <= backtraceLogLevel)

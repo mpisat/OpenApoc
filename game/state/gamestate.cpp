@@ -1095,7 +1095,7 @@ void GameState::update(unsigned int ticks)
 
 		for (auto &v : this->vehicles)
 		{
-			if (v.second->city == current_city)
+			if (v.second->city == current_city || v.second->betweenDimensions)
 			{
 				auto vehicleMission = v.second->missions;
 				if (!vehicleMission.empty() &&

@@ -279,8 +279,8 @@ void BattleItem::update(GameState &state, unsigned int ticks)
 		// Fell below 0???
 		if (newPosition.z < 0)
 		{
-			LogError("Item at {0} {1} fell off the end of the world!?", newPosition.x,
-			         newPosition.y);
+			LogInfo("Item at {0} {1} fell below the battlescape and was removed", newPosition.x,
+			        newPosition.y);
 			die(state, false);
 			return;
 		}

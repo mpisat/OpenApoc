@@ -27,6 +27,8 @@ static const std::map<int, Vec2<int>> dir_facing_map = {{0, {0, -1}}, {1, {1, -1
 static const std::list<Vec3<float>> angles = {
     {0, -1, 0}, {1, -1, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {-1, 1, 0}, {-1, 0, 0}, {-1, -1, 0},
 };
+static const int TEMPORARY_BLOCK_RETRY_COUNT = 20;
+static const unsigned int TEMPORARY_BLOCK_RETRY_DELAY = 72;
 } // namespace
 
 BattleUnitTileHelper::BattleUnitTileHelper(TileMap &map, BattleUnitType type, bool allowJumping)
@@ -1065,6 +1067,7 @@ BattleUnitMission *BattleUnitMission::gotoLocation(BattleUnit &u, Vec3<int> targ
 	mission->type = Type::GotoLocation;
 	mission->targetLocation = target;
 	mission->giveWayAttemptsRemaining = giveWayAttempts;
+	mission->blockedPathRetriesRemaining = TEMPORARY_BLOCK_RETRY_COUNT;
 	mission->allowSkipNodes = allowSkipNodes;
 	mission->demandGiveWay = demandGiveWay;
 	mission->allowRunningAway = allowRunningAway;
@@ -1788,7 +1791,7 @@ bool BattleUnitMission::isFinishedInternal(GameState &, BattleUnit &u)
 
 void BattleUnitMission::start(GameState &state, BattleUnit &u)
 {
-	LogWarning("Unit {0} mission \"{1}\" starting", u.id, getName());
+	LogDebug("Unit {0} mission \"{1}\" starting", u.id, getName());
 
 	switch (this->type)
 	{
@@ -2081,10 +2084,27 @@ void BattleUnitMission::setPathTo(GameState &state, BattleUnit &u, Vec3<int> tar
 		    u.goalPosition, target, BattleUnitTileHelper{map, u}, approachOnly, demandGiveWay,
 		    !blockedByMovingUnit, TileMap::MAX_ITERATION_LIMIT_DIRECT_FOR_BATTLE);
 
-		// Cancel movement if the closest path ends at the current position
-		if (path.size() == 1 && path.back() == Vec3<int>{u.position})
+		// A failed LOS-block route can contain the origin more than once. It still makes no
+		// progress, and treating it as movement causes repeated zero-distance route attempts.
+		const auto currentPosition = u.tileObject->getOwningTile()->position;
+		bool pathMakesProgress = false;
+		for (const auto &position : path)
+		{
+			if (position != currentPosition)
+			{
+				pathMakesProgress = true;
+				break;
+			}
+		}
+		if (!pathMakesProgress)
 		{
 			LogInfo("Cannot move to {0}, closest path ends at origin", Vec3<int>{u.goalPosition});
+			if (blockedByMovingUnit && blockedPathRetriesRemaining-- > 0)
+			{
+				u.addMission(state, snooze(u, TEMPORARY_BLOCK_RETRY_DELAY));
+				u.addMission(state, Type::RestartNextMission);
+				return;
+			}
 			cancelled = true;
 			return;
 		}
@@ -2095,7 +2115,10 @@ void BattleUnitMission::setPathTo(GameState &state, BattleUnit &u, Vec3<int> tar
 		{
 			this->currentPlannedPath.push_back(p);
 		}
-		targetLocation = currentPlannedPath.back();
+		if (!path.empty() && path.back() == target)
+		{
+			blockedByMovingUnit = false;
+		}
 	}
 	else
 	{
@@ -2131,6 +2154,12 @@ bool BattleUnitMission::advanceAlongPath(GameState &state, BattleUnit &u, Vec3<f
 	if (currentPlannedPath.size() == 1)
 	{
 		currentPlannedPath.clear();
+		if (blockedByMovingUnit && u.tileObject->getOwningTile()->position != targetLocation &&
+		    blockedPathRetriesRemaining-- > 0)
+		{
+			u.addMission(state, snooze(u, TEMPORARY_BLOCK_RETRY_DELAY));
+			u.addMission(state, Type::RestartNextMission);
+		}
 		return false;
 	}
 
@@ -2304,7 +2333,12 @@ bool BattleUnitMission::advanceAlongPath(GameState &state, BattleUnit &u, Vec3<f
 			currentPlannedPath.clear();
 			demandGiveWay = false;
 			giveWayAttemptsRemaining = 1;
-			blockedByMovingUnit = !blockingUnit->isStatic();
+			const bool movingBlocker = !blockingUnit->isStatic();
+			if (movingBlocker && !blockedByMovingUnit)
+			{
+				blockedPathRetriesRemaining = TEMPORARY_BLOCK_RETRY_COUNT;
+			}
+			blockedByMovingUnit = movingBlocker;
 			u.addMission(state, Type::RestartNextMission);
 			return false;
 		}

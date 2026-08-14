@@ -4,7 +4,10 @@ Verified against commit `b137e12967aa83bfc0edd8889ed39818b2d36de9` on 2026-08-13
 
 ## 1. Real-time combat move orders are lost after a temporary obstruction
 
-**Status:** Root cause verified from source; runtime regression test not yet implemented.
+**Status:** Fixed on `masterfork`. The requested destination is no longer replaced by a partial
+path endpoint. A move blocked by a moving unit now retries the original destination for a bounded
+period before giving up. The complete test suite passes; the one-tile tactical integration test
+described below is still desirable for broader movement coverage.
 
 **Difficulty:** Medium. The fix is conceptually small, but it affects battle mission state and needs an integration test to avoid introducing movement loops or unreachable-destination regressions.
 
@@ -61,7 +64,8 @@ Cover both a same-owner busy blocker and a non-hostile different-owner blocker. 
 
 ## 2. Destroying an empty player base can invalidate occupant iterators and crash
 
-**Status:** Root cause confirmed by four macOS crash reports and matching source behavior.
+**Status:** Fixed and covered by a regression test on `masterfork`. `Base::die()` now iterates
+copies of both occupant sets, and `Vehicle::die()` clears its reciprocal building reference.
 
 **Difficulty:** Easy. This is a local container-invalidation fix plus focused regression tests.
 
@@ -126,7 +130,8 @@ Run the focused tests under AddressSanitizer in addition to the normal build so 
 
 ## 3. Demolishing a laboratory leaves an orphaned research lab
 
-**Status:** Root cause verified from source; no regression test implemented.
+**Status:** Fixed and covered by a regression test on `masterfork`. The registered lab is erased
+before the facility clears its lab reference.
 
 **Difficulty:** Easy. This is an ordering error in one facility-demolition branch plus a focused regression test.
 
@@ -169,7 +174,9 @@ Create a laboratory with a registered lab object, demolish the facility, and ass
 
 ## 4. Kneeling units can be assigned an incompatible running state and stall
 
-**Status:** Runtime error reproduced in the current log and root cause verified from source; no regression test implemented.
+**Status:** Fixed and covered by a focused movement-start regression on `masterfork`. A kneeling
+runner now requests a standing transition before selecting the running animation; automatic
+kneeling remains an idle preference.
 
 **Difficulty:** Medium. The invalid combination is easy to detect, but the fix must coordinate stance transitions, movement startup, and automatic re-kneeling without breaking explicit player stance orders.
 
@@ -234,7 +241,9 @@ Add a real-time battle-unit integration test:
 
 ## 5. Group move reads past the start of the leader's path when that path is 3 tiles or shorter
 
-**Status:** Root cause verified from source. Undefined behavior, not yet observed as a crash.
+**Status:** Fixed on `masterfork`. The reverse-iterator walk is capped at `path.size() - 1`, so it
+always references an actual path node. The complete build and test suite pass; a full group-move
+battle fixture is still desirable.
 
 **Difficulty:** Easy. One loop bound plus a regression test.
 
@@ -291,7 +300,10 @@ Add a battle test that issues a group move for two or more units to a tile one o
 
 ## 6. Mothership map parts start unsupported and collapse at mission start
 
-**Status:** Reproduced in the current log. Source path verified. Not yet confirmed visually in game.
+**Status:** Fixed and covered by an extracted-tileset regression on `masterfork`. Visual inspection
+confirmed `FT_77` is the hanging organic decoration. The extractor now corrects only
+`58ufo8` feature 77 to floating, preventing its five intentional unsupported placements from
+collapsing at mission start.
 
 **Difficulty:** Medium. The map link-up code is generic, so the fix is either a support-rule extraction correction or an additional link-up rule, and it needs the specific map to verify.
 
@@ -350,7 +362,8 @@ Confirming this visually in game would strengthen the report: start a UFO Type 8
 
 ## 7. Non-random sector placement iterates the wrong axis
 
-**Status:** Verified from source. No observed gameplay symptom.
+**Status:** Fixed on `masterfork`. The unused and incorrect axis loops were removed; each
+occurrence now makes one deterministic `placeSector()` call.
 
 **Difficulty:** Easy, but the correct fix is to delete the loops rather than repair them.
 
@@ -384,7 +397,9 @@ Replace the three loops with a single `placeSector()` call and keep the surround
 
 ## 8. Routine tracing is logged at warning level, which buries real errors
 
-**Status:** Verified by aggregating the current log.
+**Status:** Fixed on `masterfork`. Routine mission, AI, click, group-move, map-generation-attempt,
+and pre-recovery map-link tracing is now debug-level; the repeated take-cover TODO warning was
+removed; genuine terminal failures remain warnings.
 
 **Difficulty:** Easy but broad. It touches many call sites.
 
@@ -437,7 +452,10 @@ Demote per-frame tracing to `LogInfo` or `LogDebug`, and hoist the take-cover TO
 
 ## 9. A vehicle sent through a dimension gate can be stranded between dimensions permanently
 
-**Status:** Reproduced by the player, and the failing call is captured in the current log with a full stack trace. Every link in the chain verified from source.
+**Status:** Fixed and partially covered by a focused regression on `masterfork`. Between-dimension
+vehicles now update regardless of the viewed city, player orders are rejected during transit, and
+non-forced mission clearing preserves `ArriveFromDimensionGate`. The regression proves an order
+cannot replace the arrival mission; a full two-city portal traversal fixture remains desirable.
 
 **Difficulty:** Medium. Three separate defects combine here; each fix is small, but they must be done together or the vehicle stays unrecoverable.
 
@@ -545,6 +563,43 @@ Whether limbo vehicles should stay in the owned-vehicle list is a separate desig
 2. Advance the game state with `current_city` still set to the human city for longer than the arrival delay.
 3. Assert that the vehicle has arrived: `betweenDimensions` is false, it has a tile object, and its position is a valid tile in the alien city.
 4. Repeat, and this time issue a `gotoPortal` order while the vehicle is still between dimensions. Assert the order is rejected and that the vehicle still arrives.
+
+## 10. Cross-city vehicle attack missions permanently disable maximum game speed
+
+**Status:** Fixed and covered by a focused regression on `masterfork`.
+
+### Symptom
+
+After a UFO interception and tactical mission, maximum game speed remains unavailable even when
+there is no visible combat in the current city.
+
+### Root cause
+
+`VehicleMission::isFinishedInternal()` kept an `AttackVehicle` mission alive after its target moved
+to another city. `GameState::canTurbo()` treats every active vehicle attack mission in the current
+city as combat, so the stale mission permanently blocked turbo speed. The affected save contained
+five police attack missions targeting a living alien craft in the alien dimension.
+
+### Fix and regression
+
+An attack mission now finishes when its target's city differs from the attacker's city, matching
+the existing cross-city handling for follow missions. The regression
+`test_attack_vehicle_finishes_when_target_changes_city` covers this state transition. A headless
+replay of `saves/1.save` reduced the stale cross-city attacks from five to zero after one update and
+changed `canTurbo()` from false to true.
+
+## Fork verification
+
+The implementation is in `/Users/muratpisat/Developer/OpenApoc-fork` on branch `masterfork`.
+On 2026-08-14:
+
+- The complete `OpenApoc` build succeeded.
+- `ctest --test-dir build --output-on-failure` passed all 11 tests.
+- New focused regressions cover base occupant destruction, laboratory demolition,
+  dimension-gate arrival mission protection, UFO8 `FT_77` metadata, and kneeling-runner startup.
+- `git diff --check` reported no whitespace errors.
+
+The fixes are committed to the fork's `masterfork` branch.
 
 ## Investigation artifact note
 

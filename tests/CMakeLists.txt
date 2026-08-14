@@ -1,7 +1,7 @@
 PROJECT (OpenApoc_Tests CXX C)
 
 set (TEST_LIST test_rect test_voxel test_tilemap test_rng test_images
-		test_unicode test_colour test_backtrace)
+		test_unicode test_colour test_backtrace test_logger)
 
 foreach(TEST ${TEST_LIST})
 		add_executable(${TEST} ${TEST}.cpp)
@@ -12,6 +12,9 @@ foreach(TEST ${TEST_LIST})
 		add_test(NAME ${TEST} COMMAND ${TEST}
 				--Framework.CD=${CD_PATH} --Framework.Data=${CMAKE_SOURCE_DIR}/data)
 endforeach()
+
+set_tests_properties(test_logger PROPERTIES
+		ENVIRONMENT "OPENAPOC_TEST_LOG=${CMAKE_CURRENT_BINARY_DIR}/test_logger.log")
 
 # test_serialize requires args so needs to be slightly separate
 set(TEST test_serialize)
@@ -29,7 +32,7 @@ add_test(NAME ${TEST}_difficulty0 COMMAND ${TEST}
 set(TEST test_lab_assignment)
 add_executable(${TEST} ${TEST}.cpp)
 target_link_libraries(${TEST} OpenApoc_Library OpenApoc_Framework
-		OpenApoc_GameState)
+		OpenApoc_GameState OpenApoc_GameUI)
 target_compile_definitions(${TEST} PRIVATE -DUNIT_TEST)
 add_test(NAME ${TEST} COMMAND ${TEST}
 		${CMAKE_SOURCE_DIR}/data/mods/base/data/submods/org.openapoc.base/difficulty0

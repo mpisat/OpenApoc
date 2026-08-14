@@ -3770,7 +3770,7 @@ void BattleUnit::updateAI(GameState &state, unsigned int)
 	auto decision = aiList.think(state, *this);
 	if (!decision.isEmpty())
 	{
-		LogWarning("AI {0} for unit {1} decided to {2}", decision.ai, id, decision.getName());
+		LogDebug("AI {0} for unit {1} decided to {2}", decision.ai, id, decision.getName());
 		executeAIDecision(state, decision);
 	}
 }
@@ -3981,6 +3981,17 @@ void BattleUnit::startMoving(GameState &state)
 		{
 			targetMovementMode = MovementState::Normal;
 		}
+	}
+	if (targetMovementMode == MovementState::Running && current_body_state == BodyState::Kneeling &&
+	    target_body_state == BodyState::Kneeling && agent->isBodyStateAllowed(BodyState::Standing))
+	{
+		if (!missions.empty())
+		{
+			missions.front()->targetBodyState = BodyState::Standing;
+		}
+		target_body_state = BodyState::Standing;
+		setMovementState(MovementState::None);
+		return;
 	}
 	setMovementState(targetMovementMode);
 }
@@ -5588,7 +5599,7 @@ bool BattleUnit::popFinishedMissions(GameState &state)
 	bool popped = false;
 	while (missions.size() > 0 && missions.front()->isFinished(state, *this))
 	{
-		LogWarning("Unit {0} mission \"{1}\" finished", id, missions.front()->getName());
+		LogDebug("Unit {0} mission \"{1}\" finished", id, missions.front()->getName());
 		missions.pop_front();
 		popped = true;
 		// We may have retreated as a result of finished mission
@@ -5604,7 +5615,7 @@ bool BattleUnit::popFinishedMissions(GameState &state)
 		}
 		else
 		{
-			LogWarning("No next unit mission, going idle");
+			LogDebug("No next unit mission, going idle");
 			break;
 		}
 	}

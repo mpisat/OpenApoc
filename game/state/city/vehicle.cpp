@@ -1901,6 +1901,7 @@ void Vehicle::die(GameState &state, bool silent, StateRef<Vehicle> attacker)
 	if (currentBuilding)
 	{
 		currentBuilding->currentVehicles.erase(StateRef<Vehicle>(&state, shared_from_this()));
+		currentBuilding.clear();
 	}
 
 	// Copy the list before iterating since die() modifies currentAgents
@@ -3229,6 +3230,11 @@ bool Vehicle::setMission(GameState &state, VehicleMission mission)
 		}
 		return false;
 	}
+	if (betweenDimensions && mission.type != VehicleMission::MissionType::ArriveFromDimensionGate &&
+	    mission.type != VehicleMission::MissionType::RestartNextMission)
+	{
+		return false;
+	}
 
 	bool forceClear = false;
 	switch (mission.type)
@@ -3278,7 +3284,8 @@ bool Vehicle::clearMissions(GameState &state, bool forced)
 	for (auto it = missions.begin(); it != missions.end();)
 	{
 		if (((*it).type == VehicleMission::MissionType::Land ||
-		     (*it).type == VehicleMission::MissionType::TakeOff) &&
+		     (*it).type == VehicleMission::MissionType::TakeOff ||
+		     (*it).type == VehicleMission::MissionType::ArriveFromDimensionGate) &&
 		    !forced)
 		{
 			it++;

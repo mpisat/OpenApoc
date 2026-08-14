@@ -173,7 +173,7 @@ class BattleUnitMission
 	int giveWayAttemptsRemaining = 0;
 	bool allowRunningAway = false;
 	std::list<Vec3<int>> currentPlannedPath;
-	int maxIterations = 0;
+	int blockedPathRetriesRemaining = 20;
 	// Unit will follow its path exactly without trying to skip nodes
 	bool allowSkipNodes = false;
 	// Unit will ignore static non-large units when pathfinding

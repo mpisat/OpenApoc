@@ -1509,12 +1509,28 @@ bool VehicleMission::isFinishedInternal(GameState &state, Vehicle &v)
 	}
 	switch (this->type)
 	{
+		case MissionType::GotoPortal:
+		{
+			auto vTile = v.tileObject;
+			if (!vTile || !this->currentPlannedPath.empty())
+			{
+				return false;
+			}
+			const auto position = vTile->getOwningTile()->position;
+			for (const auto &portal : v.city->portals)
+			{
+				if (portal->tileObject &&
+				    portal->tileObject->getOwningTile()->position == position)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
 		case MissionType::GotoLocation:
 		case MissionType::Crash:
-		// Note that GotoPortal/DepartToSpace never has planned path but still checks for target
-		// loc
+		// Note that DepartToSpace never has a planned path but still checks its target location.
 		case MissionType::DepartToSpace:
-		case MissionType::GotoPortal:
 		{
 			auto vTile = v.tileObject;
 			if (vTile && this->currentPlannedPath.empty() &&
@@ -1530,6 +1546,10 @@ bool VehicleMission::isFinishedInternal(GameState &state, Vehicle &v)
 			if (!t)
 			{
 				// Target was destroyed
+				return true;
+			}
+			if (t->city != v.city)
+			{
 				return true;
 			}
 			auto targetTile = t->tileObject;

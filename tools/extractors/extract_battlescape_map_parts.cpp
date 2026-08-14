@@ -196,6 +196,13 @@ void InitialGameStateExtractor::readBattleMapParts(
 		object->movement_cost = entry.movement_cost;
 		object->height = entry.height;
 		object->floating = entry.is_floating;
+		// UFO8 places this hanging organic feature in open space at five locations. The
+		// source flag is missing, so treating it as structural makes an undamaged map
+		// collapse those decorations as soon as the battle starts.
+		if (mapName == "58ufo8" && type == BattleMapPartType::Type::Feature && i == 77)
+		{
+			object->floating = true;
+		}
 		object->provides_support = entry.provides_support;
 
 		int gets_support_from = 0;

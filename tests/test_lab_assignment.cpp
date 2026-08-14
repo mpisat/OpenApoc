@@ -2,15 +2,28 @@
 #include "framework/filesystem.h"
 #include "framework/framework.h"
 #include "framework/logger.h"
+#include "game/state/battle/battle.h"
+#include "game/state/battle/battleitem.h"
+#include "game/state/battle/battleunit.h"
+#include "game/state/battle/battleunitmission.h"
 #include "game/state/city/base.h"
 #include "game/state/city/building.h"
 #include "game/state/city/city.h"
 #include "game/state/city/facility.h"
 #include "game/state/city/research.h"
+#include "game/state/city/vehicle.h"
+#include "game/state/city/vehiclemission.h"
 #include "game/state/gamestate.h"
 #include "game/state/gamestate_serialize.h"
+#include "game/state/rules/battle/battlemapparttype.h"
+#include "game/state/rules/battle/battlemaptileset.h"
 #include "game/state/shared/agent.h"
+#include "game/state/shared/aequipment.h"
+#include "game/state/shared/doodad.h"
+#include "game/state/tilemap/tilemap.h"
+#include "game/ui/base/researchscreen.h"
 #include "library/strings.h"
+#include <algorithm>
 #include <iostream>
 #include <sstream>
 #include <thread>
@@ -405,6 +418,400 @@ static bool test_lab_assignment_serialization(OpenApoc::sp<OpenApoc::GameState> 
 	return true;
 }
 
+static bool test_base_destruction_removes_occupants(OpenApoc::sp<OpenApoc::GameState> state)
+{
+	LogInfo("Testing base destruction removes occupants...");
+
+	auto building = ensureSecondBase(state);
+	if (!building || !building->base)
+	{
+		LogError("Failed to create second base for destruction test");
+		return false;
+	}
+
+	OpenApoc::StateRef<OpenApoc::Agent> agent;
+	for (auto &entry : state->agents)
+	{
+		if (entry.second->owner == state->getPlayer() && !entry.second->isDead())
+		{
+			agent = {state.get(), entry.first};
+			break;
+		}
+	}
+	OpenApoc::StateRef<OpenApoc::Vehicle> vehicle;
+	for (auto &entry : state->vehicles)
+	{
+		if (entry.second->owner == state->getPlayer() && !entry.second->isDead())
+		{
+			vehicle = {state.get(), entry.first};
+			break;
+		}
+	}
+	if (!agent || !vehicle)
+	{
+		LogError("No player agent or vehicle found for base destruction test");
+		return false;
+	}
+
+	if (agent->currentBuilding)
+	{
+		agent->currentBuilding->currentAgents.erase(agent);
+		agent->currentBuilding.clear();
+	}
+	agent->enterBuilding(*state, building);
+
+	if (vehicle->currentBuilding)
+	{
+		vehicle->currentBuilding->currentVehicles.erase(vehicle);
+		vehicle->currentBuilding.clear();
+	}
+	vehicle->enterBuilding(*state, building);
+
+	auto base = building->base;
+	base->die(*state, false);
+
+	if (!agent->isDead() || !vehicle->isDead() || agent->currentBuilding ||
+	    vehicle->currentBuilding)
+	{
+		LogError("Base occupants were not killed and detached during destruction");
+		return false;
+	}
+
+	LogInfo("Base destruction removes occupants test passed");
+	return true;
+}
+
+static bool test_lab_demolition_removes_registered_lab(OpenApoc::sp<OpenApoc::GameState> state)
+{
+	LogInfo("Testing laboratory demolition removes registered lab...");
+
+	for (auto &baseEntry : state->player_bases)
+	{
+		for (auto &facility : baseEntry.second->facilities)
+		{
+			if (!facility->lab || facility->buildTime > 0 ||
+			    baseEntry.second->canDestroyFacility(*state, facility->pos) !=
+			        OpenApoc::Base::BuildError::NoError)
+			{
+				continue;
+			}
+
+			const auto labId = facility->lab.id;
+			const auto facilityPosition = facility->pos;
+			baseEntry.second->destroyFacility(*state, facilityPosition);
+			if (state->research.labs.find(labId) != state->research.labs.end())
+			{
+				LogError("Demolished lab {0} remains registered", labId);
+				return false;
+			}
+			if (baseEntry.second->getFacility(facilityPosition))
+			{
+				LogError("Demolished laboratory facility remains in the base");
+				return false;
+			}
+
+			LogInfo("Laboratory demolition removes registered lab test passed");
+			return true;
+		}
+	}
+
+	LogError("No destructible completed laboratory found");
+	return false;
+}
+
+static bool
+test_dimension_gate_arrival_mission_is_protected(OpenApoc::sp<OpenApoc::GameState> state)
+{
+	LogInfo("Testing dimension-gate arrival mission protection...");
+
+	OpenApoc::StateRef<OpenApoc::Vehicle> vehicle;
+	for (auto &entry : state->vehicles)
+	{
+		if (entry.second->owner == state->getPlayer() && entry.second->hasEngine() &&
+		    !entry.second->isDead())
+		{
+			vehicle = {state.get(), entry.first};
+			break;
+		}
+	}
+	if (!vehicle)
+	{
+		LogError("No powered player vehicle found for dimension-gate test");
+		return false;
+	}
+
+	const bool wasBetweenDimensions = vehicle->betweenDimensions;
+	const auto oldMissions = vehicle->missions;
+	vehicle->missions.clear();
+	vehicle->missions.push_back(
+	    OpenApoc::VehicleMission::arriveFromDimensionGate(*state, *vehicle, 1));
+	vehicle->betweenDimensions = true;
+
+	const bool orderAccepted =
+	    vehicle->setMission(*state, OpenApoc::VehicleMission::patrol(*state, *vehicle));
+	const bool arrivalPreserved =
+	    vehicle->missions.size() == 1 &&
+	    vehicle->missions.front().type ==
+	        OpenApoc::VehicleMission::MissionType::ArriveFromDimensionGate;
+
+	vehicle->missions = oldMissions;
+	vehicle->betweenDimensions = wasBetweenDimensions;
+
+	if (orderAccepted || !arrivalPreserved)
+	{
+		LogError("An order replaced the protected dimension-gate arrival mission");
+		return false;
+	}
+
+	LogInfo("Dimension-gate arrival mission protection test passed");
+	return true;
+}
+
+static bool test_goto_portal_accepts_any_active_gate(OpenApoc::sp<OpenApoc::GameState> state)
+{
+	LogInfo("Testing GotoPortal accepts any active dimension gate...");
+
+	auto city = state->current_city;
+	const auto firstPosition = OpenApoc::Vec3<int>{2, 2, city->map->size.z - 1};
+	const auto secondPosition = OpenApoc::Vec3<int>{4, 2, city->map->size.z - 1};
+	auto firstPortal = city->placeDoodad(
+	    {state.get(), "DOODAD_6_DIMENSION_GATE"},
+	    OpenApoc::Vec3<float>{firstPosition} + OpenApoc::Vec3<float>{0.5f, 0.5f, 0.5f});
+	auto secondPortal = city->placeDoodad(
+	    {state.get(), "DOODAD_6_DIMENSION_GATE"},
+	    OpenApoc::Vec3<float>{secondPosition} + OpenApoc::Vec3<float>{0.5f, 0.5f, 0.5f});
+	city->portals.push_back(firstPortal);
+	city->portals.push_back(secondPortal);
+
+	auto vehicle = OpenApoc::mksp<OpenApoc::Vehicle>();
+	vehicle->type = {state.get(), "VEHICLETYPE_BIOTRANS"};
+	vehicle->owner = state->getPlayer();
+	vehicle->city = city;
+	vehicle->name = "Dimension gate regression vehicle";
+	vehicle->health = vehicle->type->health;
+	vehicle->position = OpenApoc::Vec3<float>{secondPosition} +
+	                    OpenApoc::Vec3<float>{0.5f, 0.5f, 0.5f};
+	city->map->addObjectToMap(*state, vehicle);
+
+	auto mission = OpenApoc::VehicleMission::gotoPortal(*state, *vehicle, firstPosition);
+	const bool finishedAtOtherPortal = mission.isFinished(*state, *vehicle, false);
+
+	vehicle->removeFromMap(*state);
+	city->portals.erase(
+	    std::remove_if(city->portals.begin(), city->portals.end(), [&](const auto &portal) {
+		    return portal.get() == firstPortal.get() || portal.get() == secondPortal.get();
+	    }),
+	    city->portals.end());
+	firstPortal->remove(*state);
+	secondPortal->remove(*state);
+
+	if (!finishedAtOtherPortal)
+	{
+		LogError("GotoPortal ignored a different active gate occupied by the vehicle");
+		return false;
+	}
+
+	LogInfo("GotoPortal accepts any active dimension gate test passed");
+	return true;
+}
+
+static bool
+test_attack_vehicle_finishes_when_target_changes_city(OpenApoc::sp<OpenApoc::GameState> state)
+{
+	LogInfo("Testing cross-city vehicle attack mission completion...");
+
+	OpenApoc::StateRef<OpenApoc::Vehicle> target;
+	for (const auto &entry : state->vehicles)
+	{
+		if (!entry.second->isDead() && entry.second->tileObject)
+		{
+			target = {state.get(), entry.first};
+			break;
+		}
+	}
+	if (!target)
+	{
+		LogError("No on-map vehicle found for cross-city attack mission test");
+		return false;
+	}
+
+	OpenApoc::Vehicle attacker;
+	for (const auto &entry : state->cities)
+	{
+		if (entry.first != target->city.id)
+		{
+			attacker.city = {state.get(), entry.first};
+			break;
+		}
+	}
+	if (!attacker.city)
+	{
+		LogError("No second city found for cross-city attack mission test");
+		return false;
+	}
+
+	auto mission = OpenApoc::VehicleMission::attackVehicle(*state, attacker, target);
+	if (!mission.isFinished(*state, attacker, false))
+	{
+		LogError("Vehicle attack mission remained active after its target changed city");
+		return false;
+	}
+
+	LogInfo("Cross-city vehicle attack mission completion test passed");
+	return true;
+}
+
+static bool test_research_screen_allows_assigned_agent_away_from_base(
+    OpenApoc::sp<OpenApoc::GameState> state)
+{
+	LogInfo("Testing research screen with an assigned agent away from base...");
+
+	OpenApoc::sp<OpenApoc::Facility> workshop;
+	for (const auto &facility : state->current_base->facilities)
+	{
+		if (facility->buildTime == 0 && facility->lab &&
+		    facility->lab->type == OpenApoc::ResearchTopic::Type::Engineering)
+		{
+			workshop = facility;
+			break;
+		}
+	}
+	auto engineer = findScientist(state, OpenApoc::AgentType::Role::Engineer);
+	if (!workshop || !engineer)
+	{
+		LogError("No completed workshop or unassigned engineer found");
+		return false;
+	}
+
+	const auto oldCurrentBuilding = engineer->currentBuilding;
+	engineer->lab_assigned = workshop->lab;
+	workshop->lab->assigned_agents.push_back(engineer);
+	engineer->currentBuilding.clear();
+
+	auto screen = OpenApoc::mksp<OpenApoc::ResearchScreen>(state, workshop);
+	screen->begin();
+
+	engineer->currentBuilding = oldCurrentBuilding;
+	OpenApoc::Lab::removeAgent(workshop->lab, engineer);
+
+	LogInfo("Research screen allows assigned agent away from base test passed");
+	return true;
+}
+
+static bool
+test_ufo8_hanging_feature_does_not_require_support(OpenApoc::sp<OpenApoc::GameState> state)
+{
+	LogInfo("Testing UFO8 hanging feature support metadata...");
+
+	OpenApoc::BattleMapTileset tileset;
+	if (!tileset.loadTileset(*state, OpenApoc::BattleMapTileset::getTilesetPath() + "/58ufo8"))
+	{
+		LogError("Failed to load UFO8 battle-map tileset");
+		return false;
+	}
+	const auto feature = tileset.map_part_types.find("BATTLEMAPPART_58ufo8_FT_77");
+	if (feature == tileset.map_part_types.end() || !feature->second->floating)
+	{
+		LogError("UFO8 FT_77 still requires structural support");
+		return false;
+	}
+
+	LogInfo("UFO8 hanging feature support metadata test passed");
+	return true;
+}
+
+static bool test_kneeling_runner_stands_before_moving(OpenApoc::sp<OpenApoc::GameState> state)
+{
+	LogInfo("Testing kneeling runner movement startup...");
+
+	OpenApoc::StateRef<OpenApoc::Agent> soldier;
+	for (auto &entry : state->agents)
+	{
+		if (entry.second->owner == state->getPlayer() &&
+		    entry.second->type->role == OpenApoc::AgentType::Role::Soldier &&
+		    entry.second->isBodyStateAllowed(OpenApoc::BodyState::Kneeling) &&
+		    entry.second->isBodyStateAllowed(OpenApoc::BodyState::Standing) &&
+		    entry.second->isMovementStateAllowed(OpenApoc::MovementState::Running))
+		{
+			soldier = {state.get(), entry.first};
+			break;
+		}
+	}
+	if (!soldier)
+	{
+		LogError("No player soldier can kneel, stand, and run");
+		return false;
+	}
+
+	OpenApoc::BattleUnit unit;
+	unit.agent = soldier;
+	unit.current_body_state = OpenApoc::BodyState::Kneeling;
+	unit.target_body_state = OpenApoc::BodyState::Kneeling;
+	unit.current_movement_state = OpenApoc::MovementState::None;
+	unit.movement_mode = OpenApoc::MovementMode::Running;
+	unit.missions.emplace_back(OpenApoc::BattleUnitMission::gotoLocation(unit, {1, 1, 1}));
+
+	unit.startMoving(*state);
+	if (unit.target_body_state != OpenApoc::BodyState::Standing ||
+	    unit.missions.front()->targetBodyState != OpenApoc::BodyState::Standing ||
+	    unit.current_movement_state != OpenApoc::MovementState::None)
+	{
+		LogError("Kneeling runner did not request standing before movement");
+		return false;
+	}
+
+	LogInfo("Kneeling runner movement startup test passed");
+	return true;
+}
+
+static bool test_item_falling_below_map_is_not_an_error(OpenApoc::sp<OpenApoc::GameState> state)
+{
+	LogInfo("Testing item falling below battlescape boundary...");
+
+	auto previousBattle = state->current_battle;
+	auto battle = OpenApoc::mksp<OpenApoc::Battle>();
+	battle->mode = OpenApoc::Battle::Mode::RealTime;
+	battle->map = OpenApoc::mkup<OpenApoc::TileMap>(
+	    OpenApoc::Vec3<int>{3, 3, 1}, OpenApoc::Vec3<float>{1, 1, 1},
+	    OpenApoc::Vec3<int>{32, 32, 16},
+	    std::vector<std::set<OpenApoc::TileObject::Type>>{
+	        {OpenApoc::TileObject::Type::Item, OpenApoc::TileObject::Type::Shadow}});
+	state->current_battle = battle;
+
+	auto battleItem = OpenApoc::mksp<OpenApoc::BattleItem>();
+	battleItem->item = OpenApoc::mksp<OpenApoc::AEquipment>();
+	battleItem->item->type = {state.get(), state->agent_equipment.begin()->first};
+	battleItem->position = {1.5f, 1.5f, 0.01f};
+	battleItem->velocity = {0.0f, 0.0f, -10.0f};
+	battleItem->falling = true;
+	battle->items.push_back(battleItem);
+	battle->map->addObjectToMap(battleItem);
+
+	bool loggedError = false;
+	auto previousLogger = OpenApoc::getLogCallback();
+	OpenApoc::setLogCallback([&](OpenApoc::LogLevel level, OpenApoc::UString prefix,
+	                               const OpenApoc::UString &text)
+	{
+		if (level == OpenApoc::LogLevel::Error)
+		{
+			loggedError = true;
+		}
+		previousLogger(level, prefix, text);
+	});
+	battleItem->update(*state, 1);
+	OpenApoc::setLogCallback(previousLogger);
+	state->current_battle = previousBattle;
+
+	if (loggedError || !battle->items.empty() || battleItem->tileObject)
+	{
+		LogError("Below-map item was not removed quietly");
+		return false;
+	}
+
+	LogInfo("Below-map item removal test passed");
+	return true;
+}
+
 int main(int argc, char **argv)
 {
 	OpenApoc::config().addPositionalArgument("common", "Common gamestate to load");
@@ -479,6 +886,60 @@ int main(int argc, char **argv)
 	if (!test_lab_assignment_serialization(state))
 	{
 		LogError("Lab assignment serialization test failed");
+		return EXIT_FAILURE;
+	}
+
+	if (!test_base_destruction_removes_occupants(state))
+	{
+		LogError("Base destruction removes occupants test failed");
+		return EXIT_FAILURE;
+	}
+
+	if (!test_lab_demolition_removes_registered_lab(state))
+	{
+		LogError("Laboratory demolition removes registered lab test failed");
+		return EXIT_FAILURE;
+	}
+
+	if (!test_dimension_gate_arrival_mission_is_protected(state))
+	{
+		LogError("Dimension-gate arrival mission protection test failed");
+		return EXIT_FAILURE;
+	}
+
+	if (!test_goto_portal_accepts_any_active_gate(state))
+	{
+		LogError("GotoPortal accepts any active dimension gate test failed");
+		return EXIT_FAILURE;
+	}
+
+	if (!test_attack_vehicle_finishes_when_target_changes_city(state))
+	{
+		LogError("Cross-city vehicle attack mission completion test failed");
+		return EXIT_FAILURE;
+	}
+
+	if (!test_research_screen_allows_assigned_agent_away_from_base(state))
+	{
+		LogError("Research screen assigned-away-agent test failed");
+		return EXIT_FAILURE;
+	}
+
+	if (!test_ufo8_hanging_feature_does_not_require_support(state))
+	{
+		LogError("UFO8 hanging feature support metadata test failed");
+		return EXIT_FAILURE;
+	}
+
+	if (!test_kneeling_runner_stands_before_moving(state))
+	{
+		LogError("Kneeling runner movement startup test failed");
+		return EXIT_FAILURE;
+	}
+
+	if (!test_item_falling_below_map_is_not_an_error(state))
+	{
+		LogError("Below-map battle item handling test failed");
 		return EXIT_FAILURE;
 	}
 

@@ -785,9 +785,9 @@ bool BattleMap::generateMap(std::vector<sp<BattleMapSector>> &sec_map, Vec3<int>
 		// then we cannot create a map of such size
 		if (mandatorySectorLost && !mandatorySectorRemaining)
 		{
-			LogWarning("Failed to place mandatory sectors for map {0} with size {1}, {2}, {3} at "
-			           "attempt {4}",
-			           id, size.x, size.y, size.z, attempt_make_map);
+			LogDebug("Failed to place mandatory sectors for map {0} with size {1}, {2}, {3} at "
+			         "attempt {4}",
+			         id, size.x, size.y, size.z, attempt_make_map);
 			continue;
 		}
 
@@ -811,9 +811,9 @@ bool BattleMap::generateMap(std::vector<sp<BattleMapSector>> &sec_map, Vec3<int>
 		// then we cannot create a map of such size
 		if (failed)
 		{
-			LogWarning("Failed to place mandatory sectors for map {0} with size {1}, {2}, {3} at "
-			           "attempt {4}",
-			           id, size.x, size.y, size.z, attempt_make_map);
+			LogDebug("Failed to place mandatory sectors for map {0} with size {1}, {2}, {3} at "
+			         "attempt {4}",
+			         id, size.x, size.y, size.z, attempt_make_map);
 			continue;
 		}
 
@@ -878,25 +878,7 @@ bool BattleMap::generateMap(std::vector<sp<BattleMapSector>> &sec_map, Vec3<int>
 				while (sec_num_placed[remaining_sectors[i]] <
 				       secRefs[remaining_sectors[i]]->occurrence_max)
 				{
-					bool placed = false;
-					for (int x = 0; x <= size.x - secRefs[remaining_sectors[i]]->size.x; x++)
-					{
-						for (int y = 0; y <= size.y - secRefs[remaining_sectors[i]]->size.z; y++)
-						{
-							for (int z = 0; z <= size.z - secRefs[remaining_sectors[i]]->size.z;
-							     z++)
-							{
-								placed = placeSector(state, sec_map, size,
-								                     secRefs[remaining_sectors[i]]);
-								if (placed)
-									break;
-							}
-							if (placed)
-								break;
-						}
-						if (placed)
-							break;
-					}
+					bool placed = placeSector(state, sec_map, size, secRefs[remaining_sectors[i]]);
 					if (!placed)
 						break;
 					sec_num_placed[remaining_sectors[i]]++;
@@ -910,13 +892,13 @@ bool BattleMap::generateMap(std::vector<sp<BattleMapSector>> &sec_map, Vec3<int>
 		// If we failed at filling a map at this point, then there's nothing else we can do
 		if (!isMapComplete(sec_map, size))
 		{
-			LogWarning("Failed to complete map {0} with size {1}, {2}, {3} at attempt {4}", id,
-			           size.x, size.y, size.z, attempt_make_map);
+			LogDebug("Failed to complete map {0} with size {1}, {2}, {3} at attempt {4}", id,
+			         size.x, size.y, size.z, attempt_make_map);
 			continue;
 		}
 
-		LogWarning("Successfully completed map {0} with size {1}, {2}, {3} at attempt {4}", id,
-		           size.x, size.y, size.z, attempt_make_map);
+		LogDebug("Successfully completed map {0} with size {1}, {2}, {3} at attempt {4}", id,
+		         size.x, size.y, size.z, attempt_make_map);
 		return true;
 	}
 
