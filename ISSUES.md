@@ -588,6 +588,49 @@ the existing cross-city handling for follow missions. The regression
 replay of `saves/1.save` reduced the stale cross-city attacks from five to zero after one update and
 changed `canTurbo()` from false to true.
 
+## 11. Upper-level mothership battles can become severely CPU-bound
+
+**Status:** Reported but not yet reproduced or profiled. Awaiting a tactical save captured while
+the slowdown is active. Do not optimize this path until a profile identifies the bottleneck.
+
+### Symptom
+
+Large Alien Dimension mothership or UFO battles run extremely slowly while viewing/selecting an
+agent around the dense upper levels. Moving to an agent elsewhere, especially on simpler or lower
+terrain, restores normal speed without ending or otherwise changing the battle.
+
+### Verified code behavior
+
+- Real-time mode does not calculate the turn-based movement path preview, so that preview is not a
+  credible explanation for this report.
+- Unit selection does not directly request a tactical line-of-sight refresh.
+- Isometric rendering in `BattleTileView::render()` traverses every Z-level from ground level up to
+  the displayed level, then every map render layer and every in-view X/Y tile on each level.
+- `BattleView::zoomAt()` changes the displayed Z-level to the selected location's Z coordinate plus
+  one. Moving the view from an upper-level agent to a lower-level agent can therefore substantially
+  reduce rendering work even though the battle simulation is unchanged.
+- Active tactical battles are serialized as `GameState::current_battle`. The saved battle includes
+  `battleViewZLevel`, `battleViewScreenCenter`, and `battleViewSelectedUnits`, so a save made during
+  the slowdown should preserve the state needed for replay.
+
+These facts make upper-level rendering the leading hypothesis, but they do not prove it. The
+bottleneck could still be battle simulation, visibility, AI, or another subsystem correlated with
+that location.
+
+### Required reproduction artifact
+
+During the slowdown, pause the tactical battle and create a manual save before selecting or moving
+the view to the faster agent. Preserve that `.save` file. On load, first confirm that the same
+selected unit, camera position, Z-level, and slowdown return. Then compare profiles before and after
+switching to the known fast agent.
+
+### Profiling and acceptance criteria
+
+Profile frame time with the same loaded state and divide it between `BattleView::update()` /
+`GameState::update()` and `BattleTileView::render()`. A fix is acceptable only if it materially
+reduces frame time in the original saved scenario without changing visibility, rendered geometry,
+unit behavior, or simulation results.
+
 ## Fork verification
 
 The implementation is in `/Users/muratpisat/Developer/OpenApoc-fork` on branch `masterfork`.
